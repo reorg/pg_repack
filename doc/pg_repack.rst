@@ -122,6 +122,8 @@ Options:
   -i, --index=INDEX                  move only the specified index
   -x, --only-indexes                 move only indexes of the specified table
   -T, --wait-timeout=SECS            timeout to cancel other backends on conflict
+  -X, --xid-wait-timeout=SECS        timeout to wait for old transactions before skipping
+                                     the table (0 means wait forever)
   -D, --no-kill-backend              don't kill other backends when timed out
   -Z, --no-analyze                   don't analyze at end
   -k, --no-superuser-check           skip superuser checks in client
@@ -219,6 +221,18 @@ Reorg Options
     Skip to repack table if the lock cannot be taken for duration specified
     ``--wait-timeout``, instead of cancelling conflicting queries. The default
     is false.
+
+``-X SECS``, ``--xid-wait-timeout=SECS``
+    After the data copy and index builds are finished, pg_repack needs to wait
+    for all transactions that were open when the copy started to finish before
+    it can swap the tables. By default it waits for those transactions
+    forever, printing ``NOTICE: Waiting for N transactions to finish`` every
+    second (see issue #311). This setting controls how many seconds pg_repack
+    will wait for those transactions. If they do not finish within this
+    duration, pg_repack gives up waiting, skips the table (the original table
+    is left unchanged, temporary objects are cleaned up) and continues with
+    the next table. The default is 0 seconds: wait forever, preserving the
+    historical behavior.
 
 ``-Z``, ``--no-analyze``
     Disable ANALYZE after a full-table reorganization. If not specified, run

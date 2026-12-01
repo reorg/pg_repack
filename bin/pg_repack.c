@@ -266,6 +266,10 @@ static bool 			error_on_invalid_index = false; /* don't repack when invalid inde
 								 * deprecated, this the default behavior now */
 static int				apply_count = APPLY_COUNT_DEFAULT;
 static int				switch_threshold = SWITCH_THRESHOLD_DEFAULT;
+static int				xid_wait_timeout = 0;	/* seconds to wait for transactions
+											 * that were open at the start of the
+											 * repack to finish; 0 = wait forever
+											 * (default, backwards compatible) */
 
 /* buffer should have at least 11 bytes */
 static char *
@@ -300,6 +304,7 @@ static pgut_option options[] =
 	{ 'b', 3, "error-on-invalid-index", &error_on_invalid_index },
 	{ 'i', 2, "apply-count", &apply_count },
 	{ 'i', 1, "switch-threshold", &switch_threshold },
+	{ 'i', 'X', "xid-wait-timeout", &xid_wait_timeout },
 	{ 0 },
 };
 
@@ -1341,6 +1346,7 @@ repack_one_table(repack_table *table, const char *orderby)
 	const char     *indexparams[2];
 	char		    indexbuffer[12];
 	int             j;
+	time_t			wait_start;
 
 	/* appname will be "pg_repack" in normal use on 9.0+, or
 	 * "pg_regress/<testname>" when run under `make installcheck`
@@ -1694,6 +1700,7 @@ repack_one_table(repack_table *table, const char *orderby)
 	 * 4. Apply log to temp table until no tuples are left in the log
 	 * and all of the old transactions are finished.
 	 */
+	wait_start = time(NULL);
 	for (;;)
 	{
 		num = apply_log(connection, table, apply_count);
@@ -1716,6 +1723,34 @@ repack_one_table(repack_table *table, const char *orderby)
 
 		if (num > 0)
 		{
+			/*
+			 * --xid-wait-timeout: if old transactions are still running
+			 * after this many seconds, skip this table instead of waiting
+			 * forever (issue #311).
+			 */
+			if (xid_wait_timeout > 0 &&
+				(time(NULL) - wait_start) >= xid_wait_timeout)
+			{
+				elog(NOTICE, "Waiting for old transactions to finish timed out after %d seconds.",
+					 xid_wait_timeout);
+				elog(NOTICE, "Skipping repack of table \"%s\".", table->target_name);
+
+				/*
+				 * We bail out, but the connection is reused for other
+				 * tables, so release the advisory lock as the
+				 * success path does.
+				 */
+				CLEARPGRES(res);
+				params[0] = REPACK_LOCK_PREFIX_STR;
+				params[1] = utoa(table->target_oid, buffer);
+				res = pgut_execute(connection,
+					"SELECT pg_catalog.pg_advisory_unlock($1, CAST(-2147483648 + $2::bigint AS integer))",
+					2, params);
+
+				ret = false;
+				goto cleanup;
+			}
+
 			/* Wait for old transactions.
 			 * Only display this message if we are NOT
 			 * running under pg_regress, so as not to cause
@@ -2593,6 +2628,7 @@ pgut_help(bool details)
 	printf("  -i, --index=INDEX                  move only the specified index\n");
 	printf("  -x, --only-indexes                 move only indexes of the specified table\n");
 	printf("  -T, --wait-timeout=SECS            timeout to cancel other backends on conflict\n");
+	printf("  -X, --xid-wait-timeout=SECS        timeout to wait for old transactions before skipping the table (0 means wait forever)\n");
 	printf("  -D, --no-kill-backend              don't kill other backends when timed out\n");
 	printf("  -Z, --no-analyze                   don't analyze at end\n");
 	printf("  -k, --no-superuser-check           skip superuser checks in client\n");
