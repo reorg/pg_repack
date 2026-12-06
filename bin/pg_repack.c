@@ -1386,11 +1386,14 @@ repack_one_table(repack_table *table, const char *orderby)
 	elog(DEBUG2, "sql_pop           : %s", table->sql_pop);
 
 	/*
-	 * Fail early, before creating any temporary object, if the user cannot
-	 * act as the owner of the table.
+	 * Skip the table early, before creating any temporary object, if the user
+	 * cannot SET ROLE to the owner of the table.
 	 */
 	params[0] = utoa(table->target_oid, buffer);
-	res = execute("SELECT pg_catalog.pg_has_role(relowner, 'USAGE')"
+	res = execute(PQserverVersion(connection) >= 160000 ?
+				  "SELECT pg_catalog.pg_has_role(relowner, 'SET')"
+				  "  FROM pg_catalog.pg_class WHERE oid = $1::pg_catalog.oid" :
+				  "SELECT pg_catalog.pg_has_role(relowner, 'MEMBER')"
 				  "  FROM pg_catalog.pg_class WHERE oid = $1::pg_catalog.oid",
 				  1, params);
 	if (PQntuples(res) != 1 || strcmp(PQgetvalue(res, 0, 0), "t") != 0)
@@ -1399,7 +1402,26 @@ repack_one_table(repack_table *table, const char *orderby)
 				(errcode(E_PG_COMMAND),
 				 errmsg("permission denied for table \"%s\"",
 						table->target_name),
-				 errdetail("You must be the owner of the table or a member of its owner role.")));
+				 errdetail("You must be the owner of the table or be able to SET ROLE to its owner role.")));
+		goto cleanup;
+	}
+	CLEARPGRES(res);
+
+	/*
+	 * The new table is created by the user and then handed to the owner, which
+	 * needs CREATE on schema "repack" for that.
+	 */
+	res = execute("SELECT pg_catalog.has_schema_privilege(relowner, 'repack', 'CREATE')"
+				  "    OR pg_catalog.current_setting('is_superuser') = 'on'"
+				  "  FROM pg_catalog.pg_class WHERE oid = $1::pg_catalog.oid",
+				  1, params);
+	if (PQntuples(res) != 1 || strcmp(PQgetvalue(res, 0, 0), "t") != 0)
+	{
+		ereport(WARNING,
+				(errcode(E_PG_COMMAND),
+				 errmsg("permission denied for table \"%s\"",
+						table->target_name),
+				 errdetail("The owner of the table must have CREATE privilege on schema \"repack\".")));
 		goto cleanup;
 	}
 	CLEARPGRES(res);

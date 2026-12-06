@@ -49,7 +49,7 @@ REVOKE ALL ON SCHEMA repack FROM rls_owner;
 DROP ROLE rls_owner;
 
 --
--- A non-superuser must own the table (or be a member of its owner role);
+-- A non-superuser must own the table (or be able to SET ROLE to its owner);
 -- otherwise pg_repack fails before it creates any temporary object
 --
 CREATE ROLE tbl_owner;
@@ -57,7 +57,7 @@ CREATE ROLE tbl_other WITH LOGIN;
 CREATE ROLE tbl_member WITH LOGIN;
 
 GRANT tbl_owner TO tbl_member;
-GRANT USAGE, CREATE ON SCHEMA repack TO tbl_other, tbl_member;
+GRANT USAGE, CREATE ON SCHEMA repack TO tbl_owner, tbl_other, tbl_member;
 GRANT ALL ON ALL TABLES IN SCHEMA repack TO tbl_other, tbl_member;
 
 CREATE TABLE tbl_owned (id int PRIMARY KEY);
@@ -73,13 +73,24 @@ GRANT SELECT, TRIGGER, UPDATE, DELETE, TRUNCATE ON tbl_owned TO tbl_other;
 SELECT count(*) AS leftovers FROM pg_class WHERE relnamespace = 'repack'::regnamespace AND relname ~ '^(log|table)_[0-9]+$';
 SELECT count(*) AS leftover_triggers FROM pg_trigger WHERE tgrelid = 'tbl_owned'::regclass AND NOT tgisinternal;
 
--- => OK (a member of the owner role)
+-- => OK (a member of the owner role that can SET ROLE to it)
 \! pg_repack --dbname=contrib_regression --table=tbl_owned --username=tbl_member --no-superuser-check
 
 SELECT count(*) FROM tbl_owned;
 SELECT relowner::regrole AS table_owner FROM pg_class WHERE oid = 'tbl_owned'::regclass;
 
+--
+-- The owner must be able to take over the new table
+--
+REVOKE CREATE ON SCHEMA repack FROM tbl_owner;
+
+-- => WARNING (the table is skipped)
+\! pg_repack --dbname=contrib_regression --table=tbl_owned --username=tbl_member --no-superuser-check 2>&1
+
+SELECT count(*) AS leftovers FROM pg_class WHERE relnamespace = 'repack'::regnamespace AND relname ~ '^(log|table)_[0-9]+$';
+SELECT count(*) FROM tbl_owned;
+
 DROP TABLE tbl_owned;
 REVOKE ALL ON ALL TABLES IN SCHEMA repack FROM tbl_other, tbl_member;
-REVOKE ALL ON SCHEMA repack FROM tbl_other, tbl_member;
+REVOKE ALL ON SCHEMA repack FROM tbl_owner, tbl_other, tbl_member;
 DROP ROLE tbl_member, tbl_other, tbl_owner;
