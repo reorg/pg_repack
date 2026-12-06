@@ -140,11 +140,9 @@ must_be_owner(Oid relId)
 /*
  * Run SQL as the owner of a user table.
  *
- * The caller must be allowed to act as the owner, which is checked by
- * must_be_owner(); switching to the owner can only lower the privileges of
- * the superuser who runs pg_repack.
- * Statements must be prepared before the switch, as the caller: the owner
- * has no access to schema "repack".
+ * The caller must have the privileges of the owner, which is checked by
+ * must_be_owner().  Statements must be prepared before the switch, as the
+ * caller.
  */
 typedef struct OwnerSwitch
 {
@@ -159,8 +157,7 @@ owner_switch_begin(OwnerSwitch *sw, Oid owner, bool disable_rls)
 {
 	GetUserIdAndSecContext(&sw->save_userid, &sw->save_sec_context);
 
-	/* Only a superuser switches */
-	sw->active = (owner != sw->save_userid && superuser_arg(sw->save_userid));
+	sw->active = (owner != sw->save_userid);
 	if (!sw->active)
 		return;
 
@@ -191,7 +188,9 @@ owner_switch_end(OwnerSwitch *sw)
 	SetUserIdAndSecContext(sw->save_userid, sw->save_sec_context);
 }
 
-/* Owner of the relation; the caller must be allowed to act as the owner */
+/*
+ * Owner of the relation; the caller must have the privileges of the owner.
+ */
 static Oid
 get_checked_owner(Oid relid)
 {
@@ -1136,12 +1135,16 @@ repack_swap(PG_FUNCTION_ARGS)
 	reltoastidxid2 = getoid(tuple, desc, 6);
 	owner2 = getoid(tuple, desc, 7);
 
-	/* change owner of new relation to original owner */
+	/*
+	 * repack.create_table hands the new table over to the owner of the
+	 * original one, which requires SET ROLE to that owner. Do not change the
+	 * owner here, which would skip the check.
+	 */
 	if (owner1 != owner2)
-	{
-		ATExecChangeOwner(oid2, owner1, true, AccessExclusiveLock);
-		CommandCounterIncrement();
-	}
+		ereport(ERROR,
+				(errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+				 errmsg("table \"repack.table_%u\" must be owned by the owner of table \"%s\"",
+						oid, relname)));
 
 	/*
 	 * Sanity check if both relations are locked in access exclusive mode

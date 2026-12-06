@@ -32,6 +32,23 @@ TRUNCATE who_ran;
 SELECT who, su FROM who_ran GROUP BY who, su;
 
 --
+-- A non-superuser that can SET ROLE to the owner: same result
+--
+CREATE ROLE repack_member LOGIN;
+GRANT repack_owner TO repack_member;
+GRANT USAGE, CREATE ON SCHEMA repack TO repack_owner, repack_member;
+GRANT ALL ON ALL TABLES IN SCHEMA repack TO repack_member;
+TRUNCATE who_ran;
+
+\! pg_repack --dbname=contrib_regression --table=owner_t --username=repack_member --no-superuser-check
+SELECT who, su FROM who_ran GROUP BY who, su;
+
+REVOKE ALL ON ALL TABLES IN SCHEMA repack FROM repack_member;
+REVOKE ALL ON SCHEMA repack FROM repack_owner, repack_member;
+DROP ROLE repack_member;
+TRUNCATE who_ran;
+
+--
 -- The same steps by hand, to cover repack_apply, copy_data and create_table
 --
 SELECT 'owner_t'::regclass::oid AS oid, indexrelid AS pkid
