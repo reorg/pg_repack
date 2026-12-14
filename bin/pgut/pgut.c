@@ -435,6 +435,24 @@ simple_string_list_size(SimpleStringList list)
 	return i;
 }
 
+/*
+ * Free the cells of the given `list` and reset it to empty.
+ */
+void
+simple_string_list_free(SimpleStringList *list)
+{
+	SimpleStringListCell *cell = list->head;
+
+	while (cell)
+	{
+		SimpleStringListCell *next = cell->next;
+
+		free(cell);
+		cell = next;
+	}
+	list->head = list->tail = NULL;
+}
+
 static char *
 prompt_for_password(void)
 {
@@ -546,8 +564,8 @@ pgut_connect(const char *dbname, const char *host, const char *port,
 
 			free(new_password);
 
-			/* Hardcode a search path to avoid injections into public or pg_temp */
-			pgut_command(conn, "SET search_path TO pg_catalog, pg_temp, public", 0, NULL);
+			/* Hardcode a search path to avoid injections into public */
+			pgut_command(conn, "SET search_path TO pg_catalog, pg_temp", 0, NULL);
 
 			return conn;
 		}
