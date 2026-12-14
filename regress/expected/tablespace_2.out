@@ -147,7 +147,7 @@ ERROR: cannot specify --moveidx (-S) without --tablespace (-s)
 INFO: repacking table "public.testts1"
 --move all indexes of the table to a tablespace
 \! pg_repack --dbname=contrib_regression --table=testts1 --only-indexes --tablespace=testts
-INFO: repacking indexes of "testts1"
+INFO: repacking indexes of "public.testts1"
 INFO: repacking index "public.testts1_partial_idx"
 INFO: repacking index "public.testts1_pkey"
 INFO: repacking index "public.testts1_with_idx"
@@ -164,7 +164,7 @@ ORDER BY relname;
 
 --all indexes of tablespace remain in same tablespace
 \! pg_repack --dbname=contrib_regression --table=testts1 --only-indexes
-INFO: repacking indexes of "testts1"
+INFO: repacking indexes of "public.testts1"
 INFO: repacking index "public.testts1_partial_idx"
 INFO: repacking index "public.testts1_pkey"
 INFO: repacking index "public.testts1_with_idx"
@@ -181,7 +181,7 @@ ORDER BY relname;
 
 --move all indexes of the table to pg_default
 \! pg_repack --dbname=contrib_regression --table=testts1 --only-indexes --tablespace=pg_default
-INFO: repacking indexes of "testts1"
+INFO: repacking indexes of "public.testts1"
 INFO: repacking index "public.testts1_partial_idx"
 INFO: repacking index "public.testts1_pkey"
 INFO: repacking index "public.testts1_with_idx"

@@ -163,7 +163,7 @@ INFO: repacking table "public.tbl_nn_uk"
 INFO: repacking table "public.tbl_pk_uk"
 -- => OK
 \! pg_repack --dbname=contrib_regression --table=tbl_pk_uk --only-indexes
-INFO: repacking indexes of "tbl_pk_uk"
+INFO: repacking indexes of "public.tbl_pk_uk"
 INFO: repacking index "public.tbl_pk_uk_col2_col1_key"
 INFO: repacking index "public.tbl_pk_uk_pkey"
 -- => OK
@@ -321,7 +321,7 @@ INFO: repacking table "public.parent_a"
 INFO: repacking table "public.parent_b"
 -- => OK
 \! pg_repack --dbname=contrib_regression --table=parent_a --parent-table=parent_b --only-indexes
-INFO: repacking indexes of "parent_a"
+INFO: repacking indexes of "public.parent_a"
 INFO: repacking index "public.parent_a_pkey"
 INFO: repacking indexes of "public.child_b_1"
 INFO: repacking index "public.child_b_1_pkey"

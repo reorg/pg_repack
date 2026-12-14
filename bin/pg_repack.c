@@ -215,6 +215,7 @@ static bool is_superuser(void);
 static void check_tablespace(void);
 static bool preliminary_checks(char *errbuf, size_t errsize);
 static bool is_requested_relation_exists(char *errbuf, size_t errsize);
+static void resolve_requested_relations(void);
 static void repack_all_databases(const char *order_by);
 static bool repack_one_database(const char *order_by, char *errbuf, size_t errsize);
 static void repack_one_table(repack_table *table, const char *order_by);
@@ -602,9 +603,6 @@ preliminary_checks(char *errbuf, size_t errsize){
 	/* Disable statement timeout. */
 	command("SET statement_timeout = 0", 0, NULL);
 
-	/* Restrict search_path to system catalog. */
-	command("SET search_path = pg_catalog, pg_temp, public", 0, NULL);
-
 	/*
 	 * Fail instead of silently copying only the rows visible under row-level
 	 * security (FORCE ROW LEVEL SECURITY, or a role without BYPASSRLS): the
@@ -620,6 +618,92 @@ preliminary_checks(char *errbuf, size_t errsize){
 cleanup:
 	CLEARPGRES(res);
 	return ret;
+}
+
+/*
+ * Resolve one user-supplied relation name with the session's original
+ * search_path and return it as a schema-qualified, quoted name, or NULL if
+ * the relation cannot be resolved.
+ */
+static char *
+resolve_relation_name(const char *name)
+{
+	const char	   *params[1];
+	PGresult	   *res;
+	char		   *oid = NULL;
+	char		   *result = NULL;
+
+	params[0] = name;
+
+	command("BEGIN", 0, NULL);
+	command("SET LOCAL search_path TO DEFAULT", 0, NULL);
+
+	/* PostgreSQL 9.5 has only to_regclass(cstring). */
+	res = execute_elevel(
+		PQserverVersion(connection) < 90600 ?
+			"SELECT pg_catalog.to_regclass($1::pg_catalog.cstring)::pg_catalog.oid" :
+			"SELECT pg_catalog.to_regclass($1::pg_catalog.text)::pg_catalog.oid",
+		1, params, DEBUG2);
+
+	if (PQresultStatus(res) == PGRES_TUPLES_OK && PQntuples(res) == 1 &&
+		!PQgetisnull(res, 0, 0))
+		oid = pgut_strdup(getstr(res, 0, 0));
+	CLEARPGRES(res);
+
+	command("COMMIT", 0, NULL);
+
+	if (oid == NULL)
+		return NULL;
+
+	/* The search_path is pinned again here. */
+	params[0] = oid;
+	res = execute_elevel(
+		"SELECT pg_catalog.format('%I.%I', n.nspname, c.relname) "
+		" FROM pg_catalog.pg_class c"
+		" JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace"
+		" WHERE c.oid = $1::pg_catalog.oid",
+		1, params, DEBUG2);
+
+	if (PQresultStatus(res) == PGRES_TUPLES_OK && PQntuples(res) == 1)
+		result = pgut_strdup(getstr(res, 0, 0));
+	CLEARPGRES(res);
+	free(oid);
+
+	return result;
+}
+
+/*
+ * Replace each name in the list with its schema-qualified form.  Names that
+ * cannot be resolved are kept as they are, so that later
+ * is_requested_relation_exists() reports the usual errors.
+ */
+static void
+resolve_relation_list(SimpleStringList *list)
+{
+	SimpleStringList resolved = {NULL, NULL};
+	SimpleStringListCell *cell;
+
+	for (cell = list->head; cell; cell = cell->next)
+	{
+		char	   *name = resolve_relation_name(cell->val);
+
+		simple_string_list_append(&resolved, name ? name : cell->val);
+		free(name);
+	}
+	simple_string_list_free(list);
+	*list = resolved;
+}
+
+/*
+ * Resolve relation arguments.  Must be called before anything uses these
+ * lists.
+ */
+static void
+resolve_requested_relations(void)
+{
+	resolve_relation_list(&table_list);
+	resolve_relation_list(&parent_table_list);
+	resolve_relation_list(&r_index);
 }
 
 /*
@@ -833,6 +917,8 @@ repack_one_database(const char *orderby, char *errbuf, size_t errsize)
 
 	if (!preliminary_checks(errbuf, errsize))
 		goto cleanup;
+
+	resolve_requested_relations();
 
 	if (!is_requested_relation_exists(errbuf, errsize))
 		goto cleanup;
@@ -2459,6 +2545,8 @@ repack_all_indexes(char *errbuf, size_t errsize)
 
 	if (!preliminary_checks(errbuf, errsize))
 		goto cleanup;
+
+	resolve_requested_relations();
 
 	if (!is_requested_relation_exists(errbuf, errsize))
 		goto cleanup;
