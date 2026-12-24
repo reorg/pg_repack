@@ -22,7 +22,7 @@ GRANT USAGE ON SCHEMA repack TO nosuper;
 \! pg_repack --dbname=contrib_regression --table=tbl_cluster --username=nosuper --no-superuser-check
 INFO: repacking table "public.tbl_cluster"
 WARNING: permission denied for table "public.tbl_cluster"
-DETAIL: You must be the owner of the table or a member of its owner role.
+DETAIL: You must be the owner of the table or be able to SET ROLE to its owner role.
 REVOKE ALL ON ALL TABLES IN SCHEMA repack FROM nosuper;
 REVOKE USAGE ON SCHEMA repack FROM nosuper;
 DROP ROLE IF EXISTS nosuper;
@@ -54,14 +54,14 @@ REVOKE ALL ON ALL TABLES IN SCHEMA repack FROM rls_owner;
 REVOKE ALL ON SCHEMA repack FROM rls_owner;
 DROP ROLE rls_owner;
 --
--- A non-superuser must own the table (or be a member of its owner role);
+-- A non-superuser must own the table (or be able to SET ROLE to its owner);
 -- otherwise pg_repack fails before it creates any temporary object
 --
 CREATE ROLE tbl_owner;
 CREATE ROLE tbl_other WITH LOGIN;
 CREATE ROLE tbl_member WITH LOGIN;
 GRANT tbl_owner TO tbl_member;
-GRANT USAGE, CREATE ON SCHEMA repack TO tbl_other, tbl_member;
+GRANT USAGE, CREATE ON SCHEMA repack TO tbl_owner, tbl_other, tbl_member;
 GRANT ALL ON ALL TABLES IN SCHEMA repack TO tbl_other, tbl_member;
 CREATE TABLE tbl_owned (id int PRIMARY KEY);
 INSERT INTO tbl_owned SELECT generate_series(1, 6);
@@ -84,7 +84,7 @@ SELECT count(*) AS leftover_triggers FROM pg_trigger WHERE tgrelid = 'tbl_owned'
                  0
 (1 row)
 
--- => OK (a member of the owner role)
+-- => OK (a member of the owner role that can SET ROLE to it)
 \! pg_repack --dbname=contrib_regression --table=tbl_owned --username=tbl_member --no-superuser-check
 INFO: repacking table "public.tbl_owned"
 SELECT count(*) FROM tbl_owned;
@@ -99,7 +99,28 @@ SELECT relowner::regrole AS table_owner FROM pg_class WHERE oid = 'tbl_owned'::r
  tbl_owner
 (1 row)
 
+--
+-- The owner must be able to take over the new table
+--
+REVOKE CREATE ON SCHEMA repack FROM tbl_owner;
+-- => WARNING (the table is skipped)
+\! pg_repack --dbname=contrib_regression --table=tbl_owned --username=tbl_member --no-superuser-check 2>&1
+INFO: repacking table "public.tbl_owned"
+WARNING: permission denied for table "public.tbl_owned"
+DETAIL: The owner of the table must have CREATE privilege on schema "repack".
+SELECT count(*) AS leftovers FROM pg_class WHERE relnamespace = 'repack'::regnamespace AND relname ~ '^(log|table)_[0-9]+$';
+ leftovers 
+-----------
+         0
+(1 row)
+
+SELECT count(*) FROM tbl_owned;
+ count 
+-------
+     6
+(1 row)
+
 DROP TABLE tbl_owned;
 REVOKE ALL ON ALL TABLES IN SCHEMA repack FROM tbl_other, tbl_member;
-REVOKE ALL ON SCHEMA repack FROM tbl_other, tbl_member;
+REVOKE ALL ON SCHEMA repack FROM tbl_owner, tbl_other, tbl_member;
 DROP ROLE tbl_member, tbl_other, tbl_owner;

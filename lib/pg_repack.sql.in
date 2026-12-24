@@ -79,16 +79,13 @@ BEGIN
         repack.get_columns_for_create_as($1),
         repack.oid2text($1));
 
-    -- A superuser creates the table; hand it over to the owner of the
-    -- original table right away, so that the index builds run as that owner
-    -- and not as the superuser.
-    IF pg_catalog.current_setting('is_superuser') = 'on' THEN
-        SELECT pg_catalog.pg_get_userbyid(relowner) INTO orig_owner
-          FROM pg_catalog.pg_class WHERE oid = $1;
-        IF orig_owner <> current_user THEN
-            EXECUTE format('ALTER TABLE repack.table_%s OWNER TO %I',
-                           $1, orig_owner);
-        END IF;
+    -- Hand the new table over to the owner of the original table right away,
+    -- so that the index builds run as that owner and not as the caller.
+    SELECT pg_catalog.pg_get_userbyid(relowner) INTO orig_owner
+      FROM pg_catalog.pg_class WHERE oid = $1;
+    IF orig_owner <> current_user THEN
+        EXECUTE format('ALTER TABLE repack.table_%s OWNER TO %I',
+                       $1, orig_owner);
     END IF;
 END
 $$

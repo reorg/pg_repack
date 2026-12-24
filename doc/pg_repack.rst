@@ -26,6 +26,9 @@ NOTICE:
 
 * Only superusers or owners of tables and indexes can use the utility. To run
   pg_repack as an owner you need to use the option `--no-superuser-check`.
+* A non-superuser must be the owner of the table or be able to ``SET ROLE`` to
+  its owner, and the owner must have ``CREATE`` privilege on the ``repack``
+  schema, because the temporary table is handed over to the owner.
 * Target table must have a PRIMARY KEY, or at least a UNIQUE total index on a
   NOT NULL column.
 
